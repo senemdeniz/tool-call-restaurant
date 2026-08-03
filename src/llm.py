@@ -88,7 +88,7 @@ def _call_hf(messages: list, tools: list) -> dict:
                 args = json.loads(args)
             except json.JSONDecodeError:
                 args = {}
-        tool_calls.append({"name": tc.function.name, "arguments": args})
+        tool_calls.append({"id": getattr(tc, "id", None), "name": tc.function.name, "arguments": args})
 
     content = msg.content or ""
     # Bazi modeller tool_call'u metin icinde dondurur -> yedek ayristirma

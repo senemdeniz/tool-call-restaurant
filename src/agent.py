@@ -68,15 +68,33 @@ def chat(history: list, log=None) -> tuple:
             return messages[1:], answer  # system'i disari verme
 
         # Model bir/birden fazla arac cagirdi
-        messages.append({"role": "assistant", "content": result.get("content", ""),
-                         "tool_calls": [{"function": {"name": tc["name"],
-                                         "arguments": tc["arguments"]}} for tc in tool_calls]})
+        api_tool_calls = []
+        for i, tc in enumerate(tool_calls):
+            call_id = tc.get("id") or f"call_{i}"
+            tc["_id"] = call_id
+            args = tc["arguments"]
+            args_str = args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
+            api_tool_calls.append({
+                "id": call_id, "type": "function",
+                "function": {"name": tc["name"], "arguments": args_str},
+            })
+        messages.append({"role": "assistant",
+                         "content": result.get("content", "") or "",
+                         "tool_calls": api_tool_calls})
 
         for tc in tool_calls:
-            _log(f"🔧 TOOL-CALL -> {tc['name']}({json.dumps(tc['arguments'], ensure_ascii=False)})")
-            tool_result = _run_tool(tc["name"], tc["arguments"])
+            args = tc["arguments"]
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except json.JSONDecodeError:
+                    args = {}
+            _log(f"🔧 TOOL-CALL -> {tc['name']}({json.dumps(args, ensure_ascii=False)})")
+            tool_result = _run_tool(tc["name"], args)
             _log(f"📦 TOOL-RESULT <- {json.dumps(tool_result, ensure_ascii=False)}")
-            messages.append({"role": "tool", "content": json.dumps(tool_result, ensure_ascii=False)})
+            messages.append({"role": "tool", "tool_call_id": tc["_id"],
+                             "name": tc["name"],
+                             "content": json.dumps(tool_result, ensure_ascii=False)})
 
     # Guvenlik siniri
     answer = "Islem cok fazla adim gerektirdi, lutfen isteginizi sadelestirin."
