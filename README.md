@@ -11,173 +11,144 @@ pinned: false
 
 # 🍽️ Lezzet Kafe — Tool-Calling Destekli Sipariş Asistanı
 
-Bu depo iki ödevi birlikte içerir:
+Doğal dille konuşan, arka planda **gerçek fonksiyonlar (tool-call)** çağırarak bir
+**SQLite** veritabanı üzerinde işlem yapan restoran sipariş asistanı. Menü sorgulama,
+sipariş oluşturma ve sipariş durumu takibini tek bir konuşma akışında yürütür. Model
+yalnızca araçlardan dönen gerçek veriye dayanır; veritabanında bulunmayan bir bilgiyi
+üretmez.
 
-1. **Ödev 1 — Custom Chat Template (Jinja2):** `chat_template.jinja`
-2. **Ödev 2 — Tool-Calling Destekli Asistan:** SQLite'a bağlı, uçtan uca çalışan restoran sipariş sistemi.
+**🔗 Canlı Demo:** https://huggingface.co/spaces/senemde/tool-call-restaurant
 
 ---
 
-## 1) Senaryo Özeti
+## Senaryo
 
-**Lezzet Kafe** için bir sipariş asistanı. Kullanıcı doğal dille konuşur; model
-niyeti anlayıp uygun **aracı (tool)** çağırır. Tüm veriler gerçek bir **SQLite**
-veritabanından okunur/yazılır. Üç araç vardır:
+Müşteri menüyü sorar, sipariş verir ve siparişinin durumunu öğrenir. Asistan isteği
+anlar, uygun aracı çağırır, araç gerçek veritabanına erişir ve dönen sonuç doğal dilde
+müşteriye aktarılır.
+
+---
+
+## Kullanılan Model ve Mimari
+
+### Model
+Dil modeli olarak **`Qwen/Qwen2.5-72B-Instruct`**, **Hugging Face Inference Providers**
+(OpenAI uyumlu `chat.completions` API'si) üzerinden çağrılır. Tool-calling yeteneği güçlü,
+açık kaynak bir modeldir ve `MODEL_ID` değişkeniyle değiştirilebilir.
+
+### Araçlar
+Sistem üç araç içerir; ikisi okuma, biri yazma işlemi yapar:
 
 | Araç | Tür | İşlev |
 |------|-----|-------|
-| `get_menu(category?)` | okuma | Menüyü (opsiyonel kategori filtresiyle) getirir |
-| `create_order(customer, items, table_no?)` | yazma | Sipariş oluşturur, stoktan düşer, tutarı hesaplar |
-| `check_order_status(order_id)` | okuma | Sipariş durumunu ve içeriğini sorgular |
+| `get_menu(category?)` | Okuma | Menüyü (opsiyonel kategori filtresiyle) getirir |
+| `create_order(customer, items, table_no?)` | Yazma | Sipariş oluşturur, **stoktan düşer**, tutarı hesaplar |
+| `check_order_status(order_id)` | Okuma | Sipariş durumunu ve içeriğini sorgular |
 
-### Halüsinasyon Engelleme
-Nihai yanıtlar **yalnızca araçlardan dönen gerçek veriye** dayanır. Menüde olmayan
-bir ürün istenirse veri katmanı (`tools.py`) `{"error": "... menüde yok"}` döndürür;
-model ürünü uydurmaz. Stok yetersizse sipariş oluşturulmaz.
-
----
-
-## 2) Mimari
-
+### Veri Akışı
 ```
-toolcall-restaurant/
-├── app.py                  # Gradio arayüzü (HF Space)
-├── chat_template.jinja     # Ödev 1: özel Jinja2 chat template
+Kullanıcı mesajı
+      │
+      ▼
+  agent.chat ──► llm.generate ──►  Model bir tool_call döndürür
+      │                                    │
+      │            TOOL_REGISTRY üzerinden gerçek fonksiyon çalışır
+      │                                    │
+      │            SQLite'tan okur / SQLite'a yazar
+      │                                    │
+      └──◄── sonuç "tool" rolüyle modele geri verilir ──► Model doğal dilde yanıtlar
+```
+
+### Proje Yapısı
+```
+tool-call-restaurant/
+├── app.py                 # Gradio arayüzü (canlı demo)
+├── chat_template.jinja    # Özel Jinja2 chat template
 ├── requirements.txt
-├── data/restaurant.db      # SQLite (çalışırken oluşur)
 ├── src/
-│   ├── database.py         # Bağlantı, şema, seed (tek veri katmanı)
-│   ├── tools.py            # get_menu / create_order / check_order_status + TOOL_REGISTRY
-│   ├── tool_schemas.py     # Araçların JSON şemaları (modele verilir)
-│   ├── llm.py              # LLM backend (hf | mock) + tool-call ayrıştırma
-│   └── agent.py            # Sohbet döngüsü: prompt yönetimi + fonksiyon yönlendirme
+│   ├── database.py        # SQLite bağlantısı, şema ve başlangıç verisi (tek veri katmanı)
+│   ├── tools.py           # get_menu / create_order / check_order_status + TOOL_REGISTRY
+│   ├── tool_schemas.py    # Araçların modele verilen JSON şemaları
+│   ├── llm.py             # Model çağrısı (HF Inference Providers) + tool-call ayrıştırma
+│   └── agent.py           # Sohbet döngüsü: prompt yönetimi ve fonksiyon yönlendirme
 └── scripts/
-    ├── demo_cli.py         # Terminal demo (log ekran görüntüsü için)
-    └── test_smoke.py       # 6 birim test
+    ├── demo_cli.py        # Terminal demosu
+    └── test_smoke.py      # Birim testler
 ```
 
-**Akış:** kullanıcı → `agent.chat` → `llm.generate` (model tool_call döndürür) →
-`TOOL_REGISTRY` üzerinden gerçek fonksiyon çalışır → sonuç `tool` rolüyle modele
-geri döner → model doğal dilde yanıtlar.
-
-### Model / Backend
-`src/llm.py` üç modda çalışır (`LLM_BACKEND` ortam değişkeni):
-
-- **`auto`** (varsayılan) — `HF_TOKEN` tanımlıysa gerçek model (`hf`), değilse `mock`.
-- **`hf`** — Hugging Face **Inference Providers** (OpenAI-uyumlu, `chat.completions.create(..., tools=...)`,
-  `router.huggingface.co` üzerinden). Varsayılan model **`Qwen/Qwen2.5-72B-Instruct`**
-  (gated değil, tool-calling güçlü). Kendi servis edilebilir modelinizi `MODEL_ID` ile
-  verebilirsiniz. *Not: Ücretsiz HF hesabında aylık ~$0.10 çıkarım kredisi vardır — bir
-  demo için yeterli; kredi biterse `MODEL_ID`'yi daha küçük bir modelle değiştirin, ör.
-  `Qwen/Qwen2.5-7B-Instruct`.*
-- **`mock`** — API/GPU gerektirmeyen, kural tabanlı deterministik backend. Sadece
-  **offline test ve demo** içindir (bir dil modeli değildir).
-
-Arayüz, o an hangi modun aktif olduğunu üstte açıkça gösterir (🟢 gerçek model / 🟡 mock).
+Kod, sorumlulukları ayrı katmanlara böler: veritabanı erişimi yalnızca `database.py`
+içinde toplanır, araçlar `tools.py` içinde tanımlanır, model erişimi `llm.py` ile
+soyutlanır ve tüm akış `agent.py` tarafından yönetilir.
 
 ---
 
-## 3) Yerelde Çalıştırma
+## Halüsinasyon Engelleme
+
+Nihai yanıtlar **yalnızca araçlardan dönen gerçek veriye** dayanır:
+
+- Menüde olmayan bir ürün istenirse veri katmanı `{"error": "... menüde yok"}` döndürür;
+  model ürünü **uydurmaz**.
+- Stok yetersizse sipariş **oluşturulmaz**.
+- Model yalnızca tanımlı araçları çağırabilir; tanımsız çağrı hata olarak geri döner.
+
+---
+
+## Kurulum ve Çalıştırma
 
 ```bash
-# 1. Kurulum  (gradio surumu Space ile ayni tutulur)
+# Bağımlılıklar
 pip install "gradio==5.49.1"
 pip install -r requirements.txt
 
-# 2. Veritabanını başlat (opsiyonel; app/demo otomatik de yapar)
-python -m src.database
+# Birim testler
+python -m scripts.test_smoke
 
-# 3. Testler
-python -m scripts.test_smoke          # 6/6 test geçmeli
-
-# 4. Terminal demo (anahtarsız, offline)
+# Terminal demosu (anahtarsız test modu)
 LLM_BACKEND=mock python -m scripts.demo_cli
 
-# 5. Gerçek model ile (HF Inference Providers)
-export HF_TOKEN=hf_xxx          # LLM_BACKEND=auto oldugundan token yeter
-# export MODEL_ID=Qwen/Qwen2.5-72B-Instruct   # istege bagli
+# Gerçek model ile
+export HF_TOKEN=hf_xxxxx        # HF Inference Providers izinli token
 python -m scripts.demo_cli
 
-# 6. Gradio arayüzü
-python app.py                          # http://127.0.0.1:7860
+# Gradio arayüzü
+python app.py                   
 ```
+
+Uygulama iki modda çalışabilir: `HF_TOKEN` tanımlıysa **gerçek model**, tanımlı değilse
+anahtarsız çalışabilen **test modu** devreye girer. Arayüz, o an hangi modun aktif
+olduğunu üstte gösterir (🟢 gerçek model / 🟡 test modu). Canlı demoda gerçek model,
+Space ayarlarındaki `HF_TOKEN` secret'ı ile etkinleştirilmiştir.
 
 ---
 
-## 4) Hugging Face Space Canlı Demo
+## Örnek Kullanım ve Tool-Call Çıktısı
 
-> 🔗 **Canlı Demo:** `https://huggingface.co/spaces/<kullanici-adiniz>/lezzet-kafe-toolcall`
-> *(Space oluşturduktan sonra bu bağlantıyı güncelleyin.)*
+Aşağıdaki ekran görüntüsünde, arayüzde bir sipariş konuşması ve sağ panelde arka planda
+tetiklenen tool-call'lar ile bunlardan dönen gerçek veritabanı verisi görülmektedir:
 
-**Space kurulumu:** yeni bir Gradio Space oluşturun, bu deponun içeriğini yükleyin.
-Adım adım GitHub + HF Space push talimatları için **[`DEPLOY.md`](DEPLOY.md)** dosyasına bakın.
-Gerçek model için Space **Settings → Variables and secrets** kısmına
-`LLM_BACKEND=hf`, `HF_TOKEN`, `MODEL_ID` ekleyin. Değişken vermezseniz Space
-`mock` backend ile anahtarsız çalışır.
+![Çalışan demo](demo.png)
 
 ---
 
-## 5) Örnek Girdi ve Tool-Call Logu
+## Custom Chat Template
 
-`LLM_BACKEND=mock python -m scripts.demo_cli` çıktısı (terminal):
-
-```
-👤 KULLANICI: Merhaba, tatli menusunde neler var?
-    🔧 TOOL-CALL -> get_menu({"category": "tatli"})
-    📦 TOOL-RESULT <- {"count": 3, "items": [{"name": "Baklava", "price": 140.0, ...},
-                       {"name": "Kunefe", "price": 120.0, ...}, {"name": "Sutlac", ...}]}
-🤖 ASISTAN : Menude sunlar var: Baklava (140.0 TL), Kunefe (120.0 TL), Sutlac (90.0 TL).
-
-👤 KULLANICI: 2 adet kunefe siparis etmek istiyorum.
-    🔧 TOOL-CALL -> create_order({"customer": "Musteri", "items": [{"name": "Kunefe", "quantity": 2}]})
-    📦 TOOL-RESULT <- {"order_id": 1, "status": "hazirlaniyor", "total": 240.0, ...}
-🤖 ASISTAN : Siparis #1 olusturuldu. Toplam: 240.0 TL.
-
-👤 KULLANICI: 1 numarali siparisimin durumu ne?
-    🔧 TOOL-CALL -> check_order_status({"order_id": 1})
-    📦 TOOL-RESULT <- {"order_id": 1, "status": "hazirlaniyor", "total": 240.0, ...}
-🤖 ASISTAN : #1 numarali siparisin durumu: hazirlaniyor (toplam 240.0 TL).
-
-👤 KULLANICI: Bir tane uzay burgeri alabilir miyim?          # <-- menüde YOK
-    🔧 TOOL-CALL -> create_order({"customer": "Musteri", "items": [{"name": "Uzay Burgeri", "quantity": 1}]})
-    📦 TOOL-RESULT <- {"error": "'Uzay Burgeri' menude yok. Once get_menu ile kontrol edin."}
-🤖 ASISTAN : Uzgunum, 'Uzay Burgeri' menude yok. (Asistan ürünü UYDURMADI.)
-```
-
-### 📸 Terminal Ekran Görüntüsü
-
-Yukarıdaki demonun (`scripts/demo_cli.py`) gerçek çıktısı:
-
-![Tool-call terminal logu](docs/demo.png)
-
-> Görselde son istek (**"uzay burgeri"**) menüde olmadığı için araç
-> `{"error": "... menüde yok"}` döndürür ve asistan ürünü **uydurmaz** —
-> istenen halüsinasyon engelleme davranışı.
-
----
-
-## 6) Ödev 1 — `chat_template.jinja` Hakkında
-
-ChatML tarzı (`<|im_start|> ... <|im_end|>`) özel bir şablon:
+`chat_template.jinja`, ChatML tarzı (`<|im_start|> ... <|im_end|>`) özel bir Jinja2
+şablonudur ve tool-calling'i tam olarak sarmalar:
 
 - **Roller:** `system`, `user`, `assistant`, `tool`.
-- **Tool tanımları:** `tools` değişkeni verilirse araç şemaları system bloğuna
+- **Araç tanımları:** `tools` değişkeni verildiğinde araç şemaları sistem mesajına
   JSON olarak gömülür.
-- **Tool çağrısı:** asistanın `tool_calls` alanı → `<tool_call>{...}</tool_call>`.
-- **Tool sonucu:** `role="tool"` → `<tool_response>...</tool_response>`.
+- **Araç çağrısı:** asistanın `tool_calls` alanı `<tool_call>{...}</tool_call>` olarak
+  biçimlenir.
+- **Araç sonucu:** `role="tool"` mesajı `<tool_response>...</tool_response>` olarak
+  biçimlenir.
 - `add_generation_prompt` ile model asistan turuna hazırlanır.
 
-Şablonu `transformers` ile test etme:
-
-```python
-from transformers import AutoTokenizer
-tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-7B-Instruct")
-tok.chat_template = open("chat_template.jinja").read()
-print(tok.apply_chat_template(messages, tools=TOOLS,
-                              add_generation_prompt=True, tokenize=False))
-```
+Şablon, `transformers` ile bir tokenizer'a atanıp `apply_chat_template` fonksiyonuyla
+kullanılabilir.
 
 ---
 
 ## Lisans
-Eğitim amaçlı örnek proje.
+MIT
+
