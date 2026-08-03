@@ -16,6 +16,15 @@ import os
 import inspect
 import gradio as gr
 
+try:
+    import spaces
+
+    @spaces.GPU
+    def _zerogpu_warmup():
+        return "ok"
+except Exception:
+    pass
+
 # Gradio 5'te Chatbot(type="messages") gerekir; Gradio 6'da bu parametre
 # kaldirildi (messages tek/varsayilan format). Surumler arasi uyum icin
 # parametreyi yalnizca destekleniyorsa geciriyoruz.
