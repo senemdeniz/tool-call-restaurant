@@ -7,11 +7,11 @@ Lezzet Kafe tool-calling asistani icin sohbet arayuzu.
 - Sag tarafta canli TOOL-CALL / TOOL-RESULT logu (halusinasyon seffafligi)
 
 Ortam degiskenleri:
-    LLM_BACKEND = hf | mock   (varsayilan: mock -> anahtarsiz calisir)
-    HF_TOKEN    = hf_xxx      (hf backend icin)
-    MODEL_ID    = <model>     (varsayilan: Qwen/Qwen2.5-7B-Instruct)
-"""
+    LLM_BACKEND = auto | hf | mock   (varsayilan: auto -> HF_TOKEN varsa hf, yoksa mock)
+    HF_TOKEN    = hf_xxx             (hf backend icin)
+    MODEL_ID    = <model>            (varsayilan: Qwen/Qwen2.5-72B-Instruct)
 
+    
 import os
 import inspect
 import gradio as gr
